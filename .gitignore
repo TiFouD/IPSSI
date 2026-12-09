@@ -1,3 +1,5 @@
 Chinook/data/
 **.pyc
 **/__pycache__
+KBO/data/*.csv
+KBO/data_echantillon/*.csv
