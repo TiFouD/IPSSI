@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Catalogue voitures – client CRUD</title>
+<style>
+:root{--bg:#edf0f3;--card:#fff;--ink:#1c2631;--mute:#5f6c7a;--line:#d3dae1;--acc:#17695a;--acc-ink:#fff;--bad:#b3261e;--ok:#17695a}
+@media (prefers-color-scheme:dark){:root{--bg:#141a21;--card:#1d2630;--ink:#e6ebf0;--mute:#97a3b0;--line:#33404d;--acc:#4fb39f;--acc-ink:#0f1a17;--bad:#ff8a80;--ok:#4fb39f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:920px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:22px;margin:0 0 4px}
+.sub{color:var(--mute);margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px}
+label{display:block;font-size:13px;color:var(--mute);margin-bottom:4px}
+input{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:transparent;color:inherit;font:inherit}
+input:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:14px}
+button{padding:8px 14px;border-radius:6px;border:1px solid var(--line);background:transparent;color:inherit;font:inherit;cursor:pointer}
+button.main{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}
+button.danger{color:var(--bad);border-color:var(--bad)}
+button.small{padding:3px 10px;font-size:13px}
+.table-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-size:13px;color:var(--mute);font-weight:600}
+td.act{text-align:right}
+td.act button{margin-left:6px}
+.empty{color:var(--mute);padding:16px 10px}
+#status{font:13px ui-monospace,Menlo,Consolas,monospace;color:var(--mute);word-break:break-all}
+#status.ok b{color:var(--ok)} #status.err b{color:var(--bad)}
+#err{color:var(--bad);font-size:14px;margin-top:10px;white-space:pre-wrap}
+#api{max-width:360px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Catalogue de voitures</h1>
+  <p class="sub">Client de test pour ton API Django REST : liste, création, modification, suppression.</p>
+
+  <div class="card">
+    <label for="api">URL de l'API (avec le « / » final)</label>
+    <input id="api" value="/api/cars/">
+    <div class="row"><div id="status">Aucune requête pour l'instant.</div></div>
+  </div>
+
+  <form id="form" class="card" novalidate>
+    <strong id="form-title">Ajouter une voiture</strong>
+    <div class="grid" id="fields" style="margin-top:12px"></div>
+    <div id="err" role="alert"></div>
+    <div class="row">
+      <button class="main" type="submit" id="submit">Ajouter</button>
+      <button type="button" id="cancel" hidden>Annuler la modification</button>
+    </div>
+  </form>
+
+  <div class="card">
+    <div class="row" style="margin:0 0 8px"><strong>Voitures</strong><button class="small" id="reload" type="button">Recharger</button></div>
+    <div class="table-wrap"><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
+  </div>
+</main>
+
+<script>
+// ⚙️ À adapter à ton modèle : name = nom du champ côté API
+const FIELDS = [
+  { name: "marque", label: "Marque",  type: "text" },
+  { name: "modele", label: "Modèle",  type: "text" },
+  { name: "annee",  label: "Année",   type: "number" },
+  { name: "prix",   label: "Prix (€)", type: "number", step: "0.01" },
+];
+
+const $ = id => document.getElementById(id);
+const apiInput = $("api"), form = $("form"), errBox = $("err");
+let editingId = null;
+
+$("fields").innerHTML = FIELDS.map(f =>
+  `<div><label for="f-${f.name}">${f.label}</label><input id="f-${f.name}" name="${f.name}" type="${f.type}" ${f.step ? `step="${f.step}"` : ""}></div>`
+).join("");
+$("thead").innerHTML = "<tr><th>ID</th>" + FIELDS.map(f => `<th>${f.label}</th>`).join("") + "<th></th></tr>";
+
+const base = () => apiInput.value.trim();
+
+async function call(method, url, body) {
+  const status = $("status");
+  try {
+    const res = await fetch(url, {
+      method,
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    status.className = res.ok ? "ok" : "err";
+    status.innerHTML = `<b>${res.status}</b> ${method} ${url}`;
+    const data = res.status === 204 ? null : await res.json().catch(() => null);
+    return { ok: res.ok, data };
+  } catch (e) {
+    status.className = "err";
+    status.innerHTML = `<b>Échec</b> ${method} ${url} – ${e.message}`;
+    return { ok: false, data: null, network: true };
+  }
+}
+
+function fmtErrors(data) {
+  if (!data) return "Le serveur ne répond pas ou a renvoyé une réponse vide. Vérifie l'URL et que runserver tourne.";
+  if (typeof data !== "object") return String(data);
+  return Object.entries(data).map(([k, v]) => `${k} : ${[].concat(v).join(", ")}`).join("\n");
+}
+
+async function load() {
+  const { ok, data } = await call("GET", base());
+  const rows = ok ? (Array.isArray(data) ? data : (data && data.results) || []) : [];
+  const tbody = $("tbody");
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td class="empty" colspan="${FIELDS.length + 2}">${ok ? "Aucune voiture. Ajoute la première avec le formulaire." : "Impossible de charger la liste."}</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = rows.map(r =>
+    `<tr><td>${r.id}</td>` + FIELDS.map(f => `<td>${esc(r[f.name])}</td>`).join("") +
+    `<td class="act"><button class="small" data-edit="${r.id}">Modifier</button><button class="small danger" data-del="${r.id}">Supprimer</button></td></tr>`
+  ).join("");
+  tbody._rows = rows;
+}
+
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function setForm(row) {
+  FIELDS.forEach(f => $("f-" + f.name).value = row ? (row[f.name] ?? "") : "");
+  editingId = row ? row.id : null;
+  $("form-title").textContent = row ? `Modifier la voiture n° ${row.id}` : "Ajouter une voiture";
+  $("submit").textContent = row ? "Enregistrer les modifications" : "Ajouter";
+  $("cancel").hidden = !row;
+  errBox.textContent = "";
+}
+
+form.addEventListener("submit", async e => {
+  e.preventDefault();
+  const body = {};
+  FIELDS.forEach(f => {
+    const v = $("f-" + f.name).value;
+    body[f.name] = f.type === "number" && v !== "" ? Number(v) : v;
+  });
+  const url = editingId ? `${base()}${editingId}/` : base();
+  const { ok, data } = await call(editingId ? "PUT" : "POST", url, body);
+  if (!ok) { errBox.textContent = fmtErrors(data); return; }
+  setForm(null);
+  load();
+});
+
+$("cancel").addEventListener("click", () => setForm(null));
+$("reload").addEventListener("click", load);
+apiInput.addEventListener("change", load);
+
+$("tbody").addEventListener("click", async e => {
+  const t = e.target;
+  if (t.dataset.edit) {
+    const row = $("tbody")._rows.find(r => String(r.id) === t.dataset.edit);
+    setForm(row);
+    form.scrollIntoView({ behavior: "smooth" });
+  } else if (t.dataset.del) {
+    if (t.dataset.armed !== "1") {           // 1er clic : on demande confirmation
+      t.dataset.armed = "1"; t.textContent = "Confirmer ?";
+      setTimeout(() => { t.dataset.armed = ""; t.textContent = "Supprimer"; }, 3000);
+      return;
+    }
+    const { ok } = await call("DELETE", `${base()}${t.dataset.del}/`);
+    if (ok) { if (String(editingId) === t.dataset.del) setForm(null); load(); }
+  }
+});
+
+load();
+</script>
+</body>
+</html>
